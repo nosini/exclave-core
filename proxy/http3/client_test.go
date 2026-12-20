@@ -215,7 +215,9 @@ func TestHTTP3GetOrDialConnResilience(t *testing.T) {
 	if err := str1.SendRequestHeader(req1); err != nil {
 		t.Fatalf("SendRequestHeader: %v", err)
 	}
-	if _, err := str1.ReadResponse(); err == nil {
+	resp, err := str1.ReadResponse()
+	if err == nil {
+		resp.Body.Close()
 		t.Fatalf("expected stream reset error")
 	}
 	client.closeIfConnDead(conn1)
