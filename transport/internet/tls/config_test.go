@@ -118,6 +118,7 @@ func TestClone(t *testing.T) {
 		PinnedPeerCertificatePublicKeySha256: [][]byte{{1}},
 		PinnedPeerCertificateSha256:          [][]byte{{1}},
 		ServerNameToVerify:                   []string{"1"},
+		EnableSessionResumption:              true,
 		Ech: &Config_ECH{
 			Enabled:     true,
 			Config:      []byte{1},
@@ -132,7 +133,7 @@ func TestClone(t *testing.T) {
 			"PinnedPeerCertificateChainSha256", "VerifyClientCertificate", "MinVersion",
 			"MaxVersion", "AllowInsecureIfPinnedPeerCertificate", "Ciphersuites",
 			"PinnedPeerCertificatePublicKeySha256", "PinnedPeerCertificateSha256",
-			"ServerNameToVerify", "Ech":
+			"ServerNameToVerify", "EnableSessionResumption", "Ech":
 		default:
 			if !field.IsExported() {
 				continue

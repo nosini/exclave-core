@@ -30,6 +30,7 @@ type TLSConfig struct {
 	AllowInsecureIfPinnedPeerCertificate bool                  `json:"allowInsecureIfPinnedPeerCertificate"`
 	Ciphersuites                         []uint32              `json:"ciphersuites"`
 	ServerNameToVerify                   []string              `json:"serverNameToVerify"`
+	EnableSessionResumption              bool                  `json:"enableSessionResumption"`
 	Fingerprint                          string                `json:"fingerprint"`
 }
 
@@ -141,6 +142,7 @@ func (c *TLSConfig) Build() (proto.Message, error) {
 	config.AllowInsecureIfPinnedPeerCertificate = c.AllowInsecureIfPinnedPeerCertificate
 
 	config.ServerNameToVerify = c.ServerNameToVerify
+	config.EnableSessionResumption = c.EnableSessionResumption
 
 	config.Ciphersuites = c.Ciphersuites
 

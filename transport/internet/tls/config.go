@@ -8,9 +8,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/exclavenetwork/exclave-core/v5/common/errors"
 	"github.com/exclavenetwork/exclave-core/v5/common/net"
@@ -189,6 +191,31 @@ func getGetCertificateFunc(c *tls.Config, ca []*Certificate) func(hello *tls.Cli
 	}
 }
 
+var sessionCacheRegistry struct {
+	mu     sync.Mutex
+	caches map[weak.Pointer[Config]]tls.ClientSessionCache
+}
+
+func (c *Config) clientSessionCache() tls.ClientSessionCache {
+	wp := weak.Make(c)
+	sessionCacheRegistry.mu.Lock()
+	defer sessionCacheRegistry.mu.Unlock()
+	if sessionCacheRegistry.caches == nil {
+		sessionCacheRegistry.caches = make(map[weak.Pointer[Config]]tls.ClientSessionCache)
+	}
+	if cache, ok := sessionCacheRegistry.caches[wp]; ok {
+		return cache
+	}
+	cache := tls.NewLRUClientSessionCache(0)
+	sessionCacheRegistry.caches[wp] = cache
+	runtime.AddCleanup(c, func(key weak.Pointer[Config]) {
+		sessionCacheRegistry.mu.Lock()
+		delete(sessionCacheRegistry.caches, key)
+		sessionCacheRegistry.mu.Unlock()
+	}, wp)
+	return cache
+}
+
 // GetTLSConfig converts this Config into tls.Config.
 func (c *Config) GetTLSConfig(opts ...Option) *tls.Config {
 	config, err := c.getTLSConfig(context.TODO(), false, opts...)
@@ -291,6 +318,10 @@ func (c *Config) getTLSConfig(ctx context.Context, hasCtx bool, opts ...Option) 
 		for _, cs := range c.Ciphersuites {
 			config.CipherSuites = append(config.CipherSuites, uint16(cs))
 		}
+	}
+
+	if c.EnableSessionResumption {
+		config.ClientSessionCache = c.clientSessionCache()
 	}
 
 	if c.Ech != nil && c.Ech.Enabled {
@@ -485,6 +516,7 @@ func (c *Config) Clone() *Config {
 		PinnedPeerCertificatePublicKeySha256: c.PinnedPeerCertificatePublicKeySha256,
 		PinnedPeerCertificateSha256:          c.PinnedPeerCertificateSha256,
 		ServerNameToVerify:                   c.ServerNameToVerify,
+		EnableSessionResumption:              c.EnableSessionResumption,
 		Ech:                                  c.Ech,
 	}
 	if c.Ech != nil {

@@ -124,14 +124,12 @@ func (Config_TLSVersion) EnumDescriptor() ([]byte, []int) {
 }
 
 type Certificate struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// TLS certificate in x509 format.
-	Certificate []byte `protobuf:"bytes,1,opt,name=Certificate,proto3" json:"Certificate,omitempty"`
-	// TLS key in x509 format.
-	Key             []byte            `protobuf:"bytes,2,opt,name=Key,proto3" json:"Key,omitempty"`
-	Usage           Certificate_Usage `protobuf:"varint,3,opt,name=usage,proto3,enum=exclave.core.transport.internet.tls.Certificate_Usage" json:"usage,omitempty"`
-	CertificateFile string            `protobuf:"bytes,96001,opt,name=certificate_file,json=certificateFile,proto3" json:"certificate_file,omitempty"`
-	KeyFile         string            `protobuf:"bytes,96002,opt,name=key_file,json=keyFile,proto3" json:"key_file,omitempty"`
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Certificate     []byte                 `protobuf:"bytes,1,opt,name=Certificate,proto3" json:"Certificate,omitempty"`
+	Key             []byte                 `protobuf:"bytes,2,opt,name=Key,proto3" json:"Key,omitempty"`
+	Usage           Certificate_Usage      `protobuf:"varint,3,opt,name=usage,proto3,enum=exclave.core.transport.internet.tls.Certificate_Usage" json:"usage,omitempty"`
+	CertificateFile string                 `protobuf:"bytes,96001,opt,name=certificate_file,json=certificateFile,proto3" json:"certificate_file,omitempty"`
+	KeyFile         string                 `protobuf:"bytes,96002,opt,name=key_file,json=keyFile,proto3" json:"key_file,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -202,38 +200,23 @@ func (x *Certificate) GetKeyFile() string {
 }
 
 type Config struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether or not to allow self-signed certificates.
-	AllowInsecure bool `protobuf:"varint,1,opt,name=allow_insecure,json=allowInsecure,proto3" json:"allow_insecure,omitempty"`
-	// List of certificates to be served on server.
-	Certificate []*Certificate `protobuf:"bytes,2,rep,name=certificate,proto3" json:"certificate,omitempty"`
-	// Override server name.
-	ServerName string `protobuf:"bytes,3,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
-	// Lists of string as ALPN values.
-	NextProtocol []string `protobuf:"bytes,4,rep,name=next_protocol,json=nextProtocol,proto3" json:"next_protocol,omitempty"`
-	// If true, root certificates on the system will not be loaded for
-	// verification.
-	DisableSystemRoot bool `protobuf:"varint,6,opt,name=disable_system_root,json=disableSystemRoot,proto3" json:"disable_system_root,omitempty"`
-	// @Document A pinned certificate chain sha256 hash.
-	// @Document If the server's hash does not match this value, the connection will be aborted.
-	// @Document This value replace allow_insecure.
-	// @Critical
-	PinnedPeerCertificateChainSha256 [][]byte `protobuf:"bytes,7,rep,name=pinned_peer_certificate_chain_sha256,json=pinnedPeerCertificateChainSha256,proto3" json:"pinned_peer_certificate_chain_sha256,omitempty"`
-	// If true, the client is required to present a certificate.
-	VerifyClientCertificate bool `protobuf:"varint,8,opt,name=verify_client_certificate,json=verifyClientCertificate,proto3" json:"verify_client_certificate,omitempty"`
-	// Minimum TLS version to support.
-	MinVersion Config_TLSVersion `protobuf:"varint,9,opt,name=min_version,json=minVersion,proto3,enum=exclave.core.transport.internet.tls.Config_TLSVersion" json:"min_version,omitempty"`
-	// Maximum TLS version to support.
-	MaxVersion Config_TLSVersion `protobuf:"varint,10,opt,name=max_version,json=maxVersion,proto3,enum=exclave.core.transport.internet.tls.Config_TLSVersion" json:"max_version,omitempty"`
-	// Whether or not to allow self-signed certificates when pinned_peer_certificate_chain_sha256 is present.
-	AllowInsecureIfPinnedPeerCertificate bool `protobuf:"varint,11,opt,name=allow_insecure_if_pinned_peer_certificate,json=allowInsecureIfPinnedPeerCertificate,proto3" json:"allow_insecure_if_pinned_peer_certificate,omitempty"`
-	// cipher suites to be offered or accepted.
-	// This is a developer option.
-	Ciphersuites                         []uint32    `protobuf:"varint,19,rep,packed,name=ciphersuites,proto3" json:"ciphersuites,omitempty"`
-	PinnedPeerCertificatePublicKeySha256 [][]byte    `protobuf:"bytes,900,rep,name=pinned_peer_certificate_public_key_sha256,json=pinnedPeerCertificatePublicKeySha256,proto3" json:"pinned_peer_certificate_public_key_sha256,omitempty"`
-	PinnedPeerCertificateSha256          [][]byte    `protobuf:"bytes,901,rep,name=pinned_peer_certificate_sha256,json=pinnedPeerCertificateSha256,proto3" json:"pinned_peer_certificate_sha256,omitempty"`
-	ServerNameToVerify                   []string    `protobuf:"bytes,903,rep,name=server_name_to_verify,json=serverNameToVerify,proto3" json:"server_name_to_verify,omitempty"`
-	Ech                                  *Config_ECH `protobuf:"bytes,902,opt,name=ech,proto3" json:"ech,omitempty"`
+	state                                protoimpl.MessageState `protogen:"open.v1"`
+	AllowInsecure                        bool                   `protobuf:"varint,1,opt,name=allow_insecure,json=allowInsecure,proto3" json:"allow_insecure,omitempty"`
+	Certificate                          []*Certificate         `protobuf:"bytes,2,rep,name=certificate,proto3" json:"certificate,omitempty"`
+	ServerName                           string                 `protobuf:"bytes,3,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	NextProtocol                         []string               `protobuf:"bytes,4,rep,name=next_protocol,json=nextProtocol,proto3" json:"next_protocol,omitempty"`
+	DisableSystemRoot                    bool                   `protobuf:"varint,6,opt,name=disable_system_root,json=disableSystemRoot,proto3" json:"disable_system_root,omitempty"`
+	PinnedPeerCertificateChainSha256     [][]byte               `protobuf:"bytes,7,rep,name=pinned_peer_certificate_chain_sha256,json=pinnedPeerCertificateChainSha256,proto3" json:"pinned_peer_certificate_chain_sha256,omitempty"`
+	VerifyClientCertificate              bool                   `protobuf:"varint,8,opt,name=verify_client_certificate,json=verifyClientCertificate,proto3" json:"verify_client_certificate,omitempty"`
+	MinVersion                           Config_TLSVersion      `protobuf:"varint,9,opt,name=min_version,json=minVersion,proto3,enum=exclave.core.transport.internet.tls.Config_TLSVersion" json:"min_version,omitempty"`
+	MaxVersion                           Config_TLSVersion      `protobuf:"varint,10,opt,name=max_version,json=maxVersion,proto3,enum=exclave.core.transport.internet.tls.Config_TLSVersion" json:"max_version,omitempty"`
+	AllowInsecureIfPinnedPeerCertificate bool                   `protobuf:"varint,11,opt,name=allow_insecure_if_pinned_peer_certificate,json=allowInsecureIfPinnedPeerCertificate,proto3" json:"allow_insecure_if_pinned_peer_certificate,omitempty"`
+	Ciphersuites                         []uint32               `protobuf:"varint,19,rep,packed,name=ciphersuites,proto3" json:"ciphersuites,omitempty"`
+	PinnedPeerCertificatePublicKeySha256 [][]byte               `protobuf:"bytes,900,rep,name=pinned_peer_certificate_public_key_sha256,json=pinnedPeerCertificatePublicKeySha256,proto3" json:"pinned_peer_certificate_public_key_sha256,omitempty"`
+	PinnedPeerCertificateSha256          [][]byte               `protobuf:"bytes,901,rep,name=pinned_peer_certificate_sha256,json=pinnedPeerCertificateSha256,proto3" json:"pinned_peer_certificate_sha256,omitempty"`
+	ServerNameToVerify                   []string               `protobuf:"bytes,903,rep,name=server_name_to_verify,json=serverNameToVerify,proto3" json:"server_name_to_verify,omitempty"`
+	Ech                                  *Config_ECH            `protobuf:"bytes,902,opt,name=ech,proto3" json:"ech,omitempty"`
+	EnableSessionResumption              bool                   `protobuf:"varint,904,opt,name=enable_session_resumption,json=enableSessionResumption,proto3" json:"enable_session_resumption,omitempty"`
 	unknownFields                        protoimpl.UnknownFields
 	sizeCache                            protoimpl.SizeCache
 }
@@ -373,6 +356,13 @@ func (x *Config) GetEch() *Config_ECH {
 	return nil
 }
 
+func (x *Config) GetEnableSessionResumption() bool {
+	if x != nil {
+		return x.EnableSessionResumption
+	}
+	return false
+}
+
 type Config_ECH struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
@@ -456,7 +446,7 @@ const file_transport_internet_tls_config_proto_rawDesc = "" +
 	"\fENCIPHERMENT\x10\x00\x12\x14\n" +
 	"\x10AUTHORITY_VERIFY\x10\x01\x12\x13\n" +
 	"\x0fAUTHORITY_ISSUE\x10\x02\x12\x1b\n" +
-	"\x17AUTHORITY_VERIFY_CLIENT\x10\x03\"\xba\t\n" +
+	"\x17AUTHORITY_VERIFY_CLIENT\x10\x03\"\xf7\t\n" +
 	"\x06Config\x12-\n" +
 	"\x0eallow_insecure\x18\x01 \x01(\bB\x06\x82\xb5\x18\x02(\x01R\rallowInsecure\x12R\n" +
 	"\vcertificate\x18\x02 \x03(\v20.exclave.core.transport.internet.tls.CertificateR\vcertificate\x12\x1f\n" +
@@ -476,7 +466,8 @@ const file_transport_internet_tls_config_proto_rawDesc = "" +
 	")pinned_peer_certificate_public_key_sha256\x18\x84\a \x03(\fR$pinnedPeerCertificatePublicKeySha256\x12D\n" +
 	"\x1epinned_peer_certificate_sha256\x18\x85\a \x03(\fR\x1bpinnedPeerCertificateSha256\x122\n" +
 	"\x15server_name_to_verify\x18\x87\a \x03(\tR\x12serverNameToVerify\x12B\n" +
-	"\x03ech\x18\x86\a \x01(\v2/.exclave.core.transport.internet.tls.Config.ECHR\x03ech\x1al\n" +
+	"\x03ech\x18\x86\a \x01(\v2/.exclave.core.transport.internet.tls.Config.ECHR\x03ech\x12;\n" +
+	"\x19enable_session_resumption\x18\x88\a \x01(\bR\x17enableSessionResumption\x1al\n" +
 	"\x03ECH\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06config\x18\x02 \x01(\fR\x06config\x12!\n" +

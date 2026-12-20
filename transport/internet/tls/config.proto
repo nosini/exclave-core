@@ -89,6 +89,8 @@ message Config {
 
   ECH ech = 902;
 
+  bool enable_session_resumption = 904;
+
   message ECH {
     bool enabled = 1;
     bytes config = 2;
