@@ -36,6 +36,12 @@ var (
 	_ proxy.OutboundWithInterfaceUpdate = (*Client)(nil)
 )
 
+type http3DialAttempt struct {
+	done chan struct{}
+	conn *http3ClientConn
+	err  error
+}
+
 type Client struct {
 	serverAddress net.Destination
 	config        *ClientConfig
@@ -44,6 +50,7 @@ type Client struct {
 	transport     *http3.Transport
 	cachedConn    atomic.Pointer[http3ClientConn]
 	createLock    sync.Mutex
+	dialing       *http3DialAttempt
 	connectUDP    bool
 	uriTemplate   *uritemplate.Template
 	ctxLock       sync.Mutex
@@ -60,11 +67,13 @@ func (c *Client) Close() error {
 	c.cancel()
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.ctxLock.Unlock()
+	c.createLock.Lock()
 	cachedConn := c.cachedConn.Swap(nil)
 	c.transportLock.Lock()
 	transport := c.transport
 	c.transport = nil
 	c.transportLock.Unlock()
+	c.createLock.Unlock()
 	if cachedConn != nil {
 		cachedConn.close()
 	}
@@ -74,14 +83,53 @@ func (c *Client) Close() error {
 	return nil
 }
 
+const (
+	// maxWallClockIdle is the maximum wall-clock interval without a received packet
+	// before a cached QUIC connection is treated as stale and redialed.
+	// Go's monotonic clock pauses during Android suspend, so quic-go's idle timer
+	// does not notice when the server has already dropped the connection after 30s.
+	maxWallClockIdle = 25 * time.Second
+	dialTimeout      = 10 * time.Second
+)
+
 type http3ClientConn struct {
 	*http3.ClientConn
-	rawConn net.Conn
+	rawConn   net.Conn
+	lastRecv  *atomic.Int64
+	closeOnce sync.Once
 }
 
 func (c *http3ClientConn) close() {
-	c.CloseWithError(0, "")
-	c.rawConn.Close()
+	c.closeOnce.Do(func() {
+		c.CloseWithError(0, "")
+		c.rawConn.Close()
+	})
+}
+
+func (c *http3ClientConn) isStale(nowUnixNano int64) bool {
+	select {
+	case <-c.Context().Done():
+		return true
+	default:
+	}
+	if c.lastRecv != nil {
+		if elapsed := nowUnixNano - c.lastRecv.Load(); elapsed >= int64(maxWallClockIdle) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) closeCachedConn(conn *http3ClientConn) {
+	if c.cachedConn.CompareAndSwap(conn, nil) {
+		conn.close()
+	}
+}
+
+func (c *Client) closeIfConnDead(conn *http3ClientConn) {
+	if conn.Context().Err() != nil {
+		c.closeCachedConn(conn)
+	}
 }
 
 func NewClient(ctx context.Context, config *ClientConfig) (*Client, error) {
@@ -190,6 +238,117 @@ func (c *Client) Process(ctx context.Context, link *transport.Link, dialer inter
 	return nil
 }
 
+func (c *Client) getOrDialConn(ctx context.Context, dialer internet.Dialer, tlsSettings *v2tls.Config) (*http3ClientConn, error) {
+	c.createLock.Lock()
+	clientConn := c.cachedConn.Load()
+	if clientConn != nil {
+		if !clientConn.isStale(time.Now().UnixNano()) {
+			c.createLock.Unlock()
+			return clientConn, nil
+		}
+		c.closeCachedConn(clientConn)
+	}
+	if attempt := c.dialing; attempt != nil {
+		c.createLock.Unlock()
+		select {
+		case <-attempt.done:
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return attempt.conn, attempt.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	c.ctxLock.Lock()
+	dialParentCtx := c.ctx
+	c.ctxLock.Unlock()
+	if dialParentCtx.Err() != nil {
+		c.createLock.Unlock()
+		return nil, dialParentCtx.Err()
+	}
+
+	attempt := &http3DialAttempt{done: make(chan struct{})}
+	c.dialing = attempt
+	c.createLock.Unlock()
+
+	go func() {
+		// Decouple connection establishment from the triggering request's cancellation
+		// while preserving context values and cancelling on Client.Close/InterfaceUpdate.
+		dialCtx, dialCancel := context.WithTimeout(context.WithoutCancel(ctx), dialTimeout)
+		stopDial := context.AfterFunc(dialParentCtx, dialCancel)
+		defer func() {
+			stopDial()
+			dialCancel()
+		}()
+
+		var newConn *http3ClientConn
+		var dialErr error
+
+		tlsCfg, err := tlsSettings.GetTLSConfigWithContext(dialCtx, v2tls.WithNextProto("h3"), v2tls.WithDestination(c.serverAddress))
+		if err != nil {
+			dialErr = err
+		} else {
+			rawConn, err := dialer.Dial(dialCtx, c.serverAddress)
+			if err != nil {
+				dialErr = err
+			} else {
+				packetConn, lastRecv := newQUICPacketConn(rawConn)
+				quicConn, err := quic.Dial(dialCtx, packetConn, rawConn.RemoteAddr(), tlsCfg, &quic.Config{
+					KeepAlivePeriod:      time.Second * 15,
+					HandshakeIdleTimeout: time.Second * 8,
+					EnableDatagrams:      c.connectUDP,
+				})
+				if err != nil {
+					rawConn.Close()
+					dialErr = err
+				} else {
+					c.transportLock.Lock()
+					if c.transport == nil {
+						c.transport = &http3.Transport{EnableDatagrams: c.connectUDP}
+					}
+					transport := c.transport
+					c.transportLock.Unlock()
+					newConn = &http3ClientConn{
+						ClientConn: transport.NewClientConn(quicConn),
+						rawConn:    rawConn,
+						lastRecv:   lastRecv,
+					}
+				}
+			}
+		}
+
+		c.createLock.Lock()
+		if dialErr == nil && dialParentCtx.Err() != nil {
+			newConn.close()
+			newConn = nil
+			dialErr = dialParentCtx.Err()
+		}
+		if dialErr == nil {
+			c.cachedConn.Store(newConn)
+			attempt.conn = newConn
+		} else {
+			attempt.err = dialErr
+		}
+		if c.dialing == attempt {
+			c.dialing = nil
+		}
+		close(attempt.done)
+		c.createLock.Unlock()
+	}()
+
+	select {
+	case <-attempt.done:
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return attempt.conn, attempt.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // setupHTTPTunnel will create a socket tunnel via HTTP CONNECT method
 func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, dialer internet.Dialer, firstPayload []byte) (net.Conn, error) {
 	handler, ok := dialer.(*outbound.Handler)
@@ -213,60 +372,26 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 
 	ctx, cancel := context.WithCancel(ctx)
 	c.ctxLock.Lock()
-	stop := context.AfterFunc(c.ctx, cancel)
+	clientCtx := c.ctx
+	stop := context.AfterFunc(clientCtx, cancel)
 	c.ctxLock.Unlock()
-	defer stop()
+	defer func() {
+		stop()
+		cancel()
+	}()
 
-	c.createLock.Lock()
-	clientConn := c.cachedConn.Load()
-	if clientConn != nil {
-		select {
-		case <-clientConn.Context().Done():
-			clientConn.close()
-			clientConn = nil
-		default:
-		}
+	clientConn, err := c.getOrDialConn(ctx, dialer, tlsSettings)
+	if err != nil {
+		return nil, err
 	}
-	if clientConn == nil {
-		tlsCfg, err := tlsSettings.GetTLSConfigWithContext(ctx, v2tls.WithNextProto("h3"), v2tls.WithDestination(c.serverAddress))
-		if err != nil {
-			c.createLock.Unlock()
-			return nil, err
-		}
-		rawConn, err := dialer.Dial(ctx, c.serverAddress)
-		if err != nil {
-			c.createLock.Unlock()
-			return nil, err
-		}
-		quicConn, err := quic.Dial(ctx, newQUICPacketConn(rawConn), rawConn.RemoteAddr(), tlsCfg, &quic.Config{
-			KeepAlivePeriod:      time.Second * 15,
-			HandshakeIdleTimeout: time.Second * 8,
-			EnableDatagrams:      c.connectUDP,
-		})
-		if err != nil {
-			rawConn.Close()
-			c.createLock.Unlock()
-			return nil, err
-		}
-		c.transportLock.Lock()
-		if c.transport == nil {
-			c.transport = &http3.Transport{EnableDatagrams: c.connectUDP}
-		}
-		transport := c.transport
-		c.transportLock.Unlock()
-		clientConn = &http3ClientConn{
-			ClientConn: transport.NewClientConn(quicConn),
-			rawConn:    rawConn,
-		}
-		c.cachedConn.Store(clientConn)
-	}
-	c.createLock.Unlock()
 
 	select {
 	case <-clientConn.ReceivedSettings():
 	case <-clientConn.Context().Done():
-		clientConn.close()
+		c.closeCachedConn(clientConn)
 		return nil, clientConn.Context().Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 
 	if target.Network == net.Network_UDP && !clientConn.Settings().EnableExtendedConnect {
@@ -275,7 +400,7 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 
 	stream, err := clientConn.OpenRequestStream(ctx)
 	if err != nil {
-		clientConn.close()
+		c.closeIfConnDead(clientConn)
 		return nil, err
 	}
 
@@ -327,8 +452,9 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 
 	if err := stream.SendRequestHeader(req); err != nil {
 		stream.CancelRead(0)
+		stream.CancelWrite(0)
 		stream.Close()
-		clientConn.close()
+		c.closeIfConnDead(clientConn)
 		return nil, err
 	}
 	var wg sync.WaitGroup
@@ -349,19 +475,35 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 			_, pErr = stream.Write(firstPayload)
 		}
 	})
+	stopRead := context.AfterFunc(ctx, func() {
+		stream.CancelRead(0)
+		stream.CancelWrite(0)
+	})
 	resp, err := stream.ReadResponse() // nolint: bodyclose
+	stopped := stopRead()
 	if err != nil {
 		stream.CancelRead(0)
+		stream.CancelWrite(0)
 		stream.Close()
-		clientConn.close()
+		wg.Wait()
+		c.closeIfConnDead(clientConn)
 		return nil, err
+	}
+	if !stopped {
+		resp.Body.Close()
+		stream.CancelRead(0)
+		stream.CancelWrite(0)
+		stream.Close()
+		wg.Wait()
+		return nil, ctx.Err()
 	}
 	wg.Wait()
 	if pErr != nil {
 		resp.Body.Close()
 		stream.CancelRead(0)
+		stream.CancelWrite(0)
 		stream.Close()
-		clientConn.close()
+		c.closeIfConnDead(clientConn)
 		return nil, pErr
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -382,8 +524,9 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 		if pErr != nil {
 			resp.Body.Close()
 			stream.CancelRead(0)
+			stream.CancelWrite(0)
 			stream.Close()
-			clientConn.close()
+			c.closeIfConnDead(clientConn)
 			return nil, pErr
 		}
 		return &http3PacketConn{

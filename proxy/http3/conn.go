@@ -1,7 +1,9 @@
 package http3
 
 import (
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/quic-go/quic-go"
 	"golang.org/x/net/ipv4"
@@ -29,7 +31,7 @@ var (
 	_ readBatch                 = (*oobConn)(nil)
 )
 
-func newQUICPacketConn(conn net.Conn) net.PacketConn {
+func newQUICPacketConn(conn net.Conn) (net.PacketConn, *atomic.Int64) {
 	var readCounter, writeCounter stats.Counter
 	iConn := conn
 	if statConn, ok := iConn.(*internet.StatCouterConnection); ok {
@@ -41,28 +43,25 @@ func newQUICPacketConn(conn net.Conn) net.PacketConn {
 	switch iConn := iConn.(type) {
 	case *internet.PacketConnWrapper:
 		packetConn = iConn.Conn
-		if readCounter == nil && writeCounter == nil {
-			return packetConn
-		}
 	case net.PacketConn:
 		packetConn = iConn
-		if readCounter == nil && writeCounter == nil {
-			return packetConn
-		}
 	default:
-		return internet.NewConnWrapper(conn)
+		packetConn = internet.NewConnWrapper(conn)
 	}
+	lastRecv := &atomic.Int64{}
+	lastRecv.Store(time.Now().UnixNano())
 	statCounterConn := &statCounterConn{
 		PacketConn:   packetConn,
 		readCounter:  readCounter,
 		writeCounter: writeCounter,
+		lastRecv:     lastRecv,
 		read:         conn.Read,
 		write:        conn.Write,
 		remoteAddr:   conn.RemoteAddr,
 	}
 	setBufferFn, canSetBuffer := packetConn.(setBuffer)
 	if !canSetBuffer {
-		return statCounterConn
+		return statCounterConn, lastRecv
 	}
 	setBufferConn := &setBufferConn{
 		statCounterConn: statCounterConn,
@@ -71,7 +70,7 @@ func newQUICPacketConn(conn net.Conn) net.PacketConn {
 	}
 	syscallConnFn, isSyscallConn := packetConn.(syscall.Conn)
 	if !isSyscallConn {
-		return setBufferConn
+		return setBufferConn, lastRecv
 	}
 	syscallConn := &syscallConn{
 		setBufferConn: setBufferConn,
@@ -82,7 +81,7 @@ func newQUICPacketConn(conn net.Conn) net.PacketConn {
 		WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error)
 	})
 	if !oobCapable {
-		return syscallConn
+		return syscallConn, lastRecv
 	}
 	oobConn := &oobConn{
 		syscallConn: syscallConn,
@@ -95,22 +94,32 @@ func newQUICPacketConn(conn net.Conn) net.PacketConn {
 	} else {
 		oobConn.readBatch = ipv4.NewPacketConn(oobConn).ReadBatch
 	}
-	return oobConn
+	return oobConn, lastRecv
 }
 
 type statCounterConn struct {
 	net.PacketConn
 	readCounter  stats.Counter
 	writeCounter stats.Counter
+	lastRecv     *atomic.Int64
 	read         func(b []byte) (int, error)
 	write        func(b []byte) (int, error)
 	remoteAddr   func() net.Addr
 }
 
+func (c *statCounterConn) recordRecv() {
+	if c.lastRecv != nil {
+		c.lastRecv.Store(time.Now().UnixNano())
+	}
+}
+
 func (c *statCounterConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	n, addr, err := c.PacketConn.ReadFrom(p)
-	if c.readCounter != nil {
-		c.readCounter.Add(int64(n))
+	if n > 0 {
+		c.recordRecv()
+		if c.readCounter != nil {
+			c.readCounter.Add(int64(n))
+		}
 	}
 	return n, addr, err
 }
@@ -127,8 +136,11 @@ func (c *statCounterConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 // https://github.com/golang/net/blob/f6c404bf8371cea2a96e5bf2075b6f5a3b06657c/ipv4/endpoint.go#L103
 func (c *statCounterConn) Read(b []byte) (int, error) {
 	n, err := c.read(b)
-	if c.readCounter != nil {
-		c.readCounter.Add(int64(n))
+	if n > 0 {
+		c.recordRecv()
+		if c.readCounter != nil {
+			c.readCounter.Add(int64(n))
+		}
 	}
 	return n, err
 }
@@ -187,8 +199,11 @@ func (c *syscallConn) SyscallConn() (syscall.RawConn, error) {
 // https://github.com/quic-go/quic-go/blob/cea2e60cea0e3ce5248d1ec2003c0a2b73051547/sys_conn.go#L97
 func (c *oobConn) ReadMsgUDP(b, oob []byte) (int, int, int, *net.UDPAddr, error) {
 	n, oobn, flags, addr, err := c.readMsgUDP(b, oob)
-	if c.readCounter != nil {
-		c.readCounter.Add(int64(n))
+	if n > 0 {
+		c.recordRecv()
+		if c.readCounter != nil {
+			c.readCounter.Add(int64(n))
+		}
 	}
 	return n, oobn, flags, addr, err
 }
@@ -205,8 +220,13 @@ func (c *oobConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error
 // https://github.com/quic-go/quic-go/blob/cea2e60cea0e3ce5248d1ec2003c0a2b73051547/sys_conn_oob.go#L109-L114
 func (c *oobConn) ReadBatch(ms []ipv4.Message, flags int) (int, error) {
 	n, err := c.readBatch(ms, flags)
-	for i := range n {
-		c.readCounter.Add(int64(ms[i].N))
+	if n > 0 {
+		c.recordRecv()
+		if c.readCounter != nil {
+			for i := range n {
+				c.readCounter.Add(int64(ms[i].N))
+			}
+		}
 	}
 	return n, err
 }
