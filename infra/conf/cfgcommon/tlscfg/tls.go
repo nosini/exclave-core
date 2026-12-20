@@ -31,6 +31,7 @@ type TLSConfig struct {
 	Ciphersuites                         []uint32              `json:"ciphersuites"`
 	ServerNameToVerify                   []string              `json:"serverNameToVerify"`
 	EnableSessionResumption              bool                  `json:"enableSessionResumption"`
+	CurvePreferences                     []string              `json:"curvePreferences"`
 	Fingerprint                          string                `json:"fingerprint"`
 }
 
@@ -143,6 +144,17 @@ func (c *TLSConfig) Build() (proto.Message, error) {
 
 	config.ServerNameToVerify = c.ServerNameToVerify
 	config.EnableSessionResumption = c.EnableSessionResumption
+
+	if len(c.CurvePreferences) > 0 {
+		config.CurvePreferences = make([]uint32, 0, len(c.CurvePreferences))
+		for _, name := range c.CurvePreferences {
+			curve, err := tls.ParseCurveID(name)
+			if err != nil {
+				return nil, err
+			}
+			config.CurvePreferences = append(config.CurvePreferences, uint32(curve))
+		}
+	}
 
 	config.Ciphersuites = c.Ciphersuites
 

@@ -217,6 +217,7 @@ type Config struct {
 	ServerNameToVerify                   []string               `protobuf:"bytes,903,rep,name=server_name_to_verify,json=serverNameToVerify,proto3" json:"server_name_to_verify,omitempty"`
 	Ech                                  *Config_ECH            `protobuf:"bytes,902,opt,name=ech,proto3" json:"ech,omitempty"`
 	EnableSessionResumption              bool                   `protobuf:"varint,904,opt,name=enable_session_resumption,json=enableSessionResumption,proto3" json:"enable_session_resumption,omitempty"`
+	CurvePreferences                     []uint32               `protobuf:"varint,905,rep,packed,name=curve_preferences,json=curvePreferences,proto3" json:"curve_preferences,omitempty"`
 	unknownFields                        protoimpl.UnknownFields
 	sizeCache                            protoimpl.SizeCache
 }
@@ -363,6 +364,13 @@ func (x *Config) GetEnableSessionResumption() bool {
 	return false
 }
 
+func (x *Config) GetCurvePreferences() []uint32 {
+	if x != nil {
+		return x.CurvePreferences
+	}
+	return nil
+}
+
 type Config_ECH struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
@@ -446,7 +454,8 @@ const file_transport_internet_tls_config_proto_rawDesc = "" +
 	"\fENCIPHERMENT\x10\x00\x12\x14\n" +
 	"\x10AUTHORITY_VERIFY\x10\x01\x12\x13\n" +
 	"\x0fAUTHORITY_ISSUE\x10\x02\x12\x1b\n" +
-	"\x17AUTHORITY_VERIFY_CLIENT\x10\x03\"\xf7\t\n" +
+	"\x17AUTHORITY_VERIFY_CLIENT\x10\x03\"\xa5\n" +
+	"\n" +
 	"\x06Config\x12-\n" +
 	"\x0eallow_insecure\x18\x01 \x01(\bB\x06\x82\xb5\x18\x02(\x01R\rallowInsecure\x12R\n" +
 	"\vcertificate\x18\x02 \x03(\v20.exclave.core.transport.internet.tls.CertificateR\vcertificate\x12\x1f\n" +
@@ -467,7 +476,8 @@ const file_transport_internet_tls_config_proto_rawDesc = "" +
 	"\x1epinned_peer_certificate_sha256\x18\x85\a \x03(\fR\x1bpinnedPeerCertificateSha256\x122\n" +
 	"\x15server_name_to_verify\x18\x87\a \x03(\tR\x12serverNameToVerify\x12B\n" +
 	"\x03ech\x18\x86\a \x01(\v2/.exclave.core.transport.internet.tls.Config.ECHR\x03ech\x12;\n" +
-	"\x19enable_session_resumption\x18\x88\a \x01(\bR\x17enableSessionResumption\x1al\n" +
+	"\x19enable_session_resumption\x18\x88\a \x01(\bR\x17enableSessionResumption\x12,\n" +
+	"\x11curve_preferences\x18\x89\a \x03(\rR\x10curvePreferences\x1al\n" +
 	"\x03ECH\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06config\x18\x02 \x01(\fR\x06config\x12!\n" +

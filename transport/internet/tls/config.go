@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"weak"
@@ -191,6 +192,30 @@ func getGetCertificateFunc(c *tls.Config, ca []*Certificate) func(hello *tls.Cli
 	}
 }
 
+// ParseCurveID parses a TLS key exchange group name into a crypto/tls CurveID.
+func ParseCurveID(name string) (tls.CurveID, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "p256", "p-256", "curvep256", "secp256r1", "prime256v1":
+		return tls.CurveP256, nil
+	case "p384", "p-384", "curvep384", "secp384r1":
+		return tls.CurveP384, nil
+	case "p521", "p-521", "curvep521", "secp521r1":
+		return tls.CurveP521, nil
+	case "x25519":
+		return tls.X25519, nil
+	case "x25519mlkem768":
+		return tls.X25519MLKEM768, nil
+	case "secp256r1mlkem768", "p256mlkem768":
+		return tls.SecP256r1MLKEM768, nil
+	case "secp384r1mlkem1024", "p384mlkem1024":
+		return tls.SecP384r1MLKEM1024, nil
+	case "mlkem1024":
+		return tls.MLKEM1024, nil
+	default:
+		return 0, newError("unknown curve preference: ", name)
+	}
+}
+
 var sessionCacheRegistry struct {
 	mu     sync.Mutex
 	caches map[weak.Pointer[Config]]tls.ClientSessionCache
@@ -322,6 +347,13 @@ func (c *Config) getTLSConfig(ctx context.Context, hasCtx bool, opts ...Option) 
 
 	if c.EnableSessionResumption {
 		config.ClientSessionCache = c.clientSessionCache()
+	}
+
+	if len(c.CurvePreferences) > 0 {
+		config.CurvePreferences = make([]tls.CurveID, 0, len(c.CurvePreferences))
+		for _, curve := range c.CurvePreferences {
+			config.CurvePreferences = append(config.CurvePreferences, tls.CurveID(curve))
+		}
 	}
 
 	if c.Ech != nil && c.Ech.Enabled {
@@ -517,6 +549,7 @@ func (c *Config) Clone() *Config {
 		PinnedPeerCertificateSha256:          c.PinnedPeerCertificateSha256,
 		ServerNameToVerify:                   c.ServerNameToVerify,
 		EnableSessionResumption:              c.EnableSessionResumption,
+		CurvePreferences:                     slices.Clone(c.CurvePreferences),
 		Ech:                                  c.Ech,
 	}
 	if c.Ech != nil {

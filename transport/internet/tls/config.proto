@@ -90,6 +90,7 @@ message Config {
   ECH ech = 902;
 
   bool enable_session_resumption = 904;
+  repeated uint32 curve_preferences = 905;
 
   message ECH {
     bool enabled = 1;
