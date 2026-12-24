@@ -370,6 +370,9 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 		return nil, newError("tls not enabled")
 	}
 
+	// The setup context below ends when this function returns; a datagram tunnel
+	// keeps receiving on the caller's context.
+	tunnelCtx := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	c.ctxLock.Lock()
 	clientCtx := c.ctx
@@ -530,7 +533,7 @@ func (c *Client) setupHTTPTunnel(ctx context.Context, target net.Destination, di
 			return nil, pErr
 		}
 		return &http3PacketConn{
-			ctx:       ctx,
+			ctx:       tunnelCtx,
 			http3Conn: http3Conn,
 		}, nil
 	} else {

@@ -13,10 +13,17 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go/http3"
+	"google.golang.org/protobuf/types/known/anypb"
 
+	core "github.com/exclavenetwork/exclave-core/v5"
+	"github.com/exclavenetwork/exclave-core/v5/app/proxyman"
+	_ "github.com/exclavenetwork/exclave-core/v5/app/proxyman/outbound"
 	"github.com/exclavenetwork/exclave-core/v5/common"
 	"github.com/exclavenetwork/exclave-core/v5/common/net"
 	"github.com/exclavenetwork/exclave-core/v5/common/protocol/tls/cert"
+	"github.com/exclavenetwork/exclave-core/v5/common/serial"
+	"github.com/exclavenetwork/exclave-core/v5/features/outbound"
+	"github.com/exclavenetwork/exclave-core/v5/proxy"
 	"github.com/exclavenetwork/exclave-core/v5/transport/internet"
 	v2tls "github.com/exclavenetwork/exclave-core/v5/transport/internet/tls"
 )
@@ -245,4 +252,96 @@ func TestHTTP3GetOrDialConnResilience(t *testing.T) {
 		t.Fatalf("expected 2 dials after stale redial, got %d", dialer.dials)
 	}
 	dialer.mu.Unlock()
+}
+
+// A connect-udp tunnel must keep receiving datagrams after setupHTTPTunnel has returned.
+func TestHTTP3UDPTunnelReceivesDatagrams(t *testing.T) {
+	caCert := cert.MustGenerate(nil, cert.Authority(true), cert.KeyUsage(x509.KeyUsageCertSign))
+	serverLeaf := cert.MustGenerate(caCert, cert.CommonName("h3.test"), cert.DNSNames("h3.test"))
+	serverKeyPair, err := tls.X509KeyPair(serverLeaf.ToPEM())
+	common.Must(err)
+	caPEM, _ := caCert.ToPEM()
+
+	udpConn, err := stdnet.ListenUDP("udp", &stdnet.UDPAddr{IP: stdnet.IPv4(127, 0, 0, 1), Port: 0})
+	common.Must(err)
+	defer udpConn.Close()
+	h3Server := &http3.Server{
+		EnableDatagrams: true,
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{serverKeyPair},
+			MinVersion:   tls.VersionTLS13,
+			NextProtos:   []string{"h3"},
+		},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			stream := w.(http3.HTTPStreamer).HTTPStream()
+			for {
+				datagram, err := stream.ReceiveDatagram(r.Context())
+				if err != nil {
+					return
+				}
+				if err := stream.SendDatagram(datagram); err != nil {
+					return
+				}
+			}
+		}),
+	}
+	go func() { _ = h3Server.Serve(udpConn) }()
+	defer h3Server.Close()
+
+	udpAddr := udpConn.LocalAddr().(*net.UDPAddr)
+	config := &ClientConfig{
+		Address:    net.NewIPOrDomain(net.IPAddress(udpAddr.IP)),
+		Port:       uint32(udpAddr.Port),
+		ConnectUdp: true,
+	}
+	tlsConfig := &v2tls.Config{
+		ServerName:        "h3.test",
+		DisableSystemRoot: true,
+		Certificate: []*v2tls.Certificate{{
+			Certificate: caPEM,
+			Usage:       v2tls.Certificate_AUTHORITY_VERIFY,
+		}},
+	}
+	instance, err := core.New(&core.Config{
+		App: []*anypb.Any{serial.ToTypedMessage(&proxyman.OutboundConfig{})},
+		Outbound: []*core.OutboundHandlerConfig{{
+			Tag: "h3",
+			SenderSettings: serial.ToTypedMessage(&proxyman.SenderConfig{
+				StreamSettings: &internet.StreamConfig{
+					SecurityType:     serial.GetMessageType(tlsConfig),
+					SecuritySettings: []*anypb.Any{serial.ToTypedMessage(tlsConfig)},
+				},
+			}),
+			ProxySettings: serial.ToTypedMessage(config),
+		}},
+	})
+	if err != nil {
+		t.Fatalf("core.New: %v", err)
+	}
+	defer instance.Close()
+	handler := instance.GetFeature(outbound.ManagerType()).(outbound.Manager).GetHandler("h3")
+	client := handler.(interface{ GetOutbound() proxy.Outbound }).GetOutbound().(*Client)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	target := net.UDPDestination(net.ParseAddress("192.0.2.1"), 53)
+	conn, err := client.setupHTTPTunnel(ctx, target, handler.(internet.Dialer), []byte("first"))
+	if err != nil {
+		t.Fatalf("setupHTTPTunnel: %v", err)
+	}
+	defer conn.Close()
+	packetConn, ok := conn.(*http3PacketConn)
+	if !ok {
+		t.Fatalf("got a %T, want a datagram tunnel", conn)
+	}
+	b, skipped, err := readDatagram(packetConn)
+	if err != nil {
+		t.Fatalf("readDatagram: %v", err)
+	}
+	defer b.Release()
+	if skipped || string(b.Bytes()) != "first" {
+		t.Fatalf("got %q (skipped: %v), want the echoed first payload", b.Bytes(), skipped)
+	}
 }
